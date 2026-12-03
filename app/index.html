@@ -1,0 +1,938 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T3 Dayboard</title>
+<script>
+// Light or dark before the first paint: the last appearance the server gave ("light", "dark" or "system").
+function setMode(appearance) {
+  const dark = appearance === "dark" || (appearance !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.mode = dark ? "dark" : "light";
+}
+let APPEARANCE = "system";
+try { APPEARANCE = localStorage.getItem("t3-dayboard-appearance") || "system"; } catch (e) { /* private window */ }
+// ?appearance=light or ?appearance=dark fixes it for this page, whatever T3 Code or the system say (for screenshots).
+const FIXED_APPEARANCE = (location.search.match(/[?&]appearance=(light|dark)\b/) || [])[1] || null;
+if (FIXED_APPEARANCE) APPEARANCE = FIXED_APPEARANCE;
+setMode(APPEARANCE);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => setMode(APPEARANCE));
+</script>
+<style>
+  /* A day's ledger: a serif masthead with the day's fraction, ruled rows, keys in a mono gutter, and one
+     accent kept for what waits on the reader. Only fonts that ship with macOS; nothing is loaded from the network. */
+  /* A theme gives three colours per appearance: the page, the text and the accent (applyTheme sets them, from the
+     theme in T3 Code or the user's choice). Every other tone is mixed from the page and the text. */
+  :root {
+    --bg: #fcfcfc; --ink: #27272a; --accent: #1b4ed8; --atext: var(--accent); --blue: #0f7b83; --glow: none;
+    --lift: 70%; --stuck: #c0392b; --warn: #a8650a;
+    --raise: color-mix(in oklab, var(--bg), white var(--lift));
+    --ink2: color-mix(in oklab, var(--ink) 84%, var(--bg));
+    --muted: color-mix(in oklab, var(--ink) 62%, var(--bg));
+    --faint: color-mix(in oklab, var(--ink) 38%, var(--bg));
+    --rule: color-mix(in oklab, var(--ink) 13%, var(--bg));
+    --track: color-mix(in oklab, var(--ink) 9%, var(--bg));
+    --hover: color-mix(in oklab, var(--ink) 4%, var(--bg));
+    --code: color-mix(in oklab, var(--ink) 7%, var(--bg));
+    --tint: var(--raise); --done: var(--muted);
+    --serif: "Iowan Old Style", Charter, Palatino, Georgia, serif;
+    --sans: "Avenir Next", Avenir, "Helvetica Neue", system-ui, sans-serif;
+    --mono: "SF Mono", Menlo, Monaco, monospace;
+    --gut: 84px;
+  }
+  /* Dark when T3 Code is set to dark, or when it follows the system and the system is dark (setMode above). */
+  :root { color-scheme: light; }
+  :root[data-mode="dark"] { color-scheme: dark; --bg: #0a0a0a; --ink: #f5f5f5; --accent: #346bf1; --blue: #5cc8c8; --lift: 5%;
+                            --stuck: #ff6b7a; --warn: #f0b429; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); }
+  body { font: 13.5px/1.45 var(--sans); -webkit-font-smoothing: antialiased; }
+  /* Paper grain, drawn inline. */
+  body::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0; opacity: .06;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .55 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+  [data-mode="dark"] body::before { filter: invert(1); opacity: .05; }
+  main { position: relative; z-index: 1; padding: 14px 18px 40px; max-width: 1180px; margin: 0 auto; }
+  button { font: inherit; color: inherit; }
+  a { color: inherit; }
+  strong, b { font-weight: 600; }
+  code { font: 11.5px var(--mono); background: var(--code); padding: 1px 4px; border-radius: 3px; }
+
+  /* Masthead: project and last change, the date as the headline, the day's focus as its deck, the day's fraction */
+  .mast { border-top: 3px solid var(--ink); }
+  .mast::before { content: ""; display: block; border-top: 1px solid var(--ink); margin-top: 2px; }
+  .mt { display: flex; align-items: baseline; gap: 10px; padding: 7px 0 0; }
+  .pn, .lbl { font: 600 10.5px var(--sans); letter-spacing: .14em; text-transform: uppercase; }
+  .pn a { text-decoration: none; }
+  .pn a:hover { text-decoration: underline; }
+  .live { margin-left: auto; font: 10.5px var(--mono); color: var(--faint); white-space: nowrap; }
+  .live i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--atext); box-shadow: var(--glow); margin-right: 6px; vertical-align: 1px; }
+  .live.off i { background: var(--stuck); }
+  .mm { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 20px; align-items: start; padding: 4px 0 12px; }
+  h1 { font: 600 24px/1.15 var(--serif); letter-spacing: -.012em; margin: 0; }
+  .deck { font: italic 15px/1.45 var(--serif); color: var(--ink2); margin: 6px 0 0; max-width: 62ch; cursor: pointer;
+          display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .deck.open { -webkit-line-clamp: unset; }
+  .deck strong, .deck code { font-style: normal; }
+  .frac { font: 600 40px/1 var(--serif); font-variant-numeric: lining-nums tabular-nums; letter-spacing: -.02em;
+          white-space: nowrap; padding-top: 1px; }
+  .frac span, .frac i { font-style: normal; font-weight: 400; color: var(--faint); }
+  .frac { text-align: right; }
+  .frac small { display: block; margin-top: 3px; font: 600 9.5px var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--faint); }
+  .frac span { margin: 0 1px; }
+  @media (min-width: 700px) { h1 { font-size: 30px; } .frac { font-size: 52px; } .deck { font-size: 16px; } }
+
+  /* The day strip: one mark per item that counts, grouped by section. Ink is done, the accent waits on the reader. */
+  .strip { display: flex; gap: 9px; }
+  .grp { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .segs { display: flex; gap: 2px; height: 6px; }
+  .gl { font: 600 9.5px var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); text-decoration: none;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .gl b { font: 400 10px var(--mono); letter-spacing: 0; color: var(--faint); margin-left: 3px; }
+  .gl:hover { color: var(--ink); }
+  .strip .seg { cursor: default; }
+  .strip .seg.open-thread, .gl { cursor: pointer; }
+  .strip .seg.open-thread:hover { transform: scaleY(1.6); }
+  .seg { flex: 1; min-width: 3px; background: var(--track); }
+  .seg.done { background: var(--ink); }
+  .seg.waiting { background: var(--atext); box-shadow: var(--glow); }
+  .seg.working { background: var(--blue); animation: breathe 2.4s ease-in-out infinite; }
+  .seg.stuck { background: repeating-linear-gradient(135deg, var(--stuck) 0 3px, transparent 3px 5px); }
+  /* What the strip's marks mean, shown when the pointer or the keyboard is on it. */
+  .strip-wrap { position: relative; padding: 4px 0; margin: -4px 0; outline-offset: 3px; }
+  .legend { position: absolute; z-index: 3; bottom: calc(100% + 3px); left: 0; display: flex; flex-wrap: wrap; gap: 5px 16px; padding: 8px 12px;
+            background: var(--raise); border: 1px solid var(--rule); box-shadow: 0 10px 24px -16px rgba(0, 0, 0, .5);
+            font: 10.5px var(--mono); color: var(--muted); opacity: 0; pointer-events: none; transition: opacity .12s; }
+  .strip-wrap:hover .legend, .strip-wrap:focus .legend { opacity: 1; }
+  .legend span { white-space: nowrap; }
+  /* The note of the mark under the pointer: shown at once, unlike the browser's own tooltip. */
+  .tip { position: fixed; z-index: 4; max-width: min(340px, calc(100vw - 16px)); padding: 7px 10px; background: var(--ink); color: var(--bg);
+         font-size: 12px; line-height: 1.35; pointer-events: none; opacity: 0; }
+  .tip.show { opacity: 1; }
+  .tip small { display: block; margin-top: 2px; font: 10.5px var(--mono); opacity: .7; }
+  .strip .seg { position: relative; }
+  .strip .seg::before { content: ""; position: absolute; inset: -6px 0; }
+  .legend .seg { display: inline-block; width: 16px; height: 6px; margin-right: 6px; vertical-align: 1px; animation: none; box-shadow: none; }
+
+  /* Tabs: the plan and the two texts the day produces */
+  .tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--rule); margin: 10px 0 16px; }
+  .tab { border: 0; background: none; padding: 5px 0 7px; margin-bottom: -1px; border-bottom: 2px solid transparent; cursor: pointer;
+         font: 600 12.5px var(--sans); color: var(--muted); white-space: nowrap; }
+  .tab:hover { color: var(--ink); }
+  .tab.on { color: var(--ink); border-bottom-color: var(--ink); }
+  .tab small { font: 10px var(--mono); color: var(--faint); margin-left: 5px; }
+  .tab small.ok { color: var(--done); } .tab small.stale { color: var(--warn); }
+  .tabs + .cols, .mast + .cols { margin-top: 16px; }
+
+  /* Layout: one column in a narrow pane (what waits, the plan, the rest); the queue beside the plan when there is room */
+  .cols { display: grid; gap: 22px; }
+  .cols > * { min-width: 0; }
+  @media (min-width: 940px) {
+    .cols { grid-template-columns: minmax(300px, 350px) minmax(0, 1fr); column-gap: 40px; grid-template-rows: auto 1fr;
+            grid-template-areas: "a b" "c b"; align-items: start; }
+    .side { grid-area: a; } .main { grid-area: b; } .side2 { grid-area: c; }
+  }
+  .side2 { display: grid; gap: 4px; align-content: start; }
+
+  /* A row: the handle (thread state and key, the link to the thread) in the gutter, the text beside it */
+  .it { display: grid; grid-template-columns: var(--gut) minmax(0, 1fr); column-gap: 12px; padding: 9px 0 10px;
+        border-top: 1px solid var(--rule); cursor: pointer; outline-offset: 2px; }
+  .it:hover { background: linear-gradient(90deg, transparent, var(--hover) 12%, var(--hover) 88%, transparent); }
+  .hd { display: flex; flex-direction: column; gap: 4px; padding-top: 3px; min-width: 0; align-items: flex-start; }
+  .hk { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; font: 10.5px/1.3 var(--mono); color: var(--muted);
+        text-decoration: none; white-space: nowrap; }
+  .hk span { overflow: hidden; text-overflow: ellipsis; }
+  .hk .long { display: none; }
+  a.hk { padding: 4px 0; margin: -4px 0; }
+  a.hk span { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 30%, transparent); text-underline-offset: 3px; }
+  .mk { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+  .hk.waiting .mk { background: var(--atext); box-shadow: var(--glow); }
+  .hk.working .mk { border: 2px solid var(--blue); animation: breathe 2.4s ease-in-out infinite; }
+  .hk.stuck .mk { background: var(--stuck); border-radius: 1px; transform: rotate(45deg) scale(.82); }
+  .hk.done .mk { background: var(--done); }
+  .hk.bare .mk { width: 10px; height: 1.5px; border-radius: 0; background: var(--rule); }
+  .hk.isdone .mk { width: auto; height: auto; border-radius: 0; }
+  .hk.isdone .mk::before { content: "✓"; color: var(--done); font: 700 11px/1 var(--sans); }
+  a.hk::after { content: "↗"; color: var(--faint); font-size: 10px; margin-left: -2px; }
+  a.hk:hover { color: var(--ink); }
+  a.hk:hover span { text-decoration-color: currentColor; }
+  a.hk:hover::after { color: var(--ink); }
+  a.hk.waiting { color: var(--atext); }
+  .body { min-width: 0; }
+  .tx { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .it.open .tx { -webkit-line-clamp: unset; }
+  .it.done .tx { color: var(--faint); text-decoration: line-through; text-decoration-color: var(--rule); }
+  .more { font: 10px var(--mono); color: var(--faint); margin-left: 6px; white-space: nowrap; }
+  .more::before { content: "▸ "; }
+  .it.open .more::before { content: "▾ "; }
+  .st { margin-top: 2px; font-size: 12.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 1;
+        -webkit-box-orient: vertical; overflow: hidden; }
+  .it.open .st { -webkit-line-clamp: unset; }
+  .st b { color: var(--ink2); }
+  .st.waiting b { color: var(--atext); } .st.working b { color: var(--blue); }
+  .st.stuck b { color: var(--stuck); } .st.done b, .res { color: var(--done); }
+  .st.none { color: var(--faint); font-style: italic; }
+  .kids, .evs { display: none; margin: 7px 0 0; padding: 0; list-style: none; font-size: 12.5px; color: var(--muted); }
+  .it.open .kids, .it.open .evs { display: block; }
+  .kids li, .evs li { display: grid; grid-template-columns: 44px minmax(0, 1fr); padding: 2px 0; }
+  .kids li > i, .evs time { font: normal 10.5px/1.7 var(--mono); color: var(--faint); }
+  .kids li.done > i { color: var(--done); }
+  .kids li.done > span { color: var(--faint); }
+  .evs { border-top: 1px dotted var(--rule); padding-top: 5px; }
+  @media (max-width: 519px) {
+    .it { grid-template-columns: minmax(0, 1fr); row-gap: 3px; }
+    .hd { flex-direction: row; gap: 12px; padding-top: 0; }
+    .hd:empty, .hk.bare { display: none; }
+    .hk.named .short { display: none; }
+    .hk.named .long { display: inline; }
+  }
+
+  /* What waits on the reader: the one block with the accent. The request leads, its subject follows. */
+  .now { background: var(--tint); border-top: 3px solid var(--atext); padding: 0 12px 4px;
+         box-shadow: 0 0 0 1px var(--rule), 0 10px 24px -20px rgba(0, 0, 0, .4); }
+  .now.calm, .now.ready { box-shadow: none; }
+  .now.calm { background: none; border-top: 1px solid var(--rule); padding: 0; }
+  .now.ready { background: none; border-top: 0; padding: 0; margin-top: 4px; }
+  .now.ready .bh.sub { border-top: 0; }
+  /* In one column the plan follows straight away and lists the same items. */
+  @media (max-width: 939px) { .now.ready { display: none; } }
+  .bh { display: flex; align-items: baseline; gap: 8px; padding: 9px 0 8px; }
+  .bh .lbl { color: var(--atext); }
+  .bh b { margin-left: auto; font: 600 22px/1 var(--serif); color: var(--atext); font-variant-numeric: lining-nums; }
+  .bh.sub { padding-top: 12px; border-top: 1px solid var(--rule); }
+  .bh.sub .lbl, .bh.sub b { color: var(--muted); }
+  .bh.sub b { font-size: 15px; }
+  /* Rows run to the block's edges, so the hover tint has room around the mark. */
+  .now .it { border-top-color: color-mix(in srgb, var(--accent) 22%, var(--rule)); margin: 0 -12px; padding-left: 12px; padding-right: 12px; }
+  .now.calm .it, .now.ready .it { margin: 0; padding-left: 0; padding-right: 0; }
+  .now .it:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+  .ask .tx { font-weight: 500; font-size: 14px; }
+  .ask .st { color: var(--muted); }
+  .calm-line { font: italic 15px var(--serif); color: var(--muted); padding: 10px 0 2px; margin: 0; }
+
+  /* The plan: sections ruled in ink, their fraction in the gutter */
+  .sec { margin-bottom: 18px; }
+  .sh { display: flex; align-items: baseline; gap: 12px; padding: 7px 0 8px; border-top: 1.5px solid var(--ink); cursor: pointer; user-select: none; }
+  .sh .fr { flex: none; width: var(--gut); font: 11px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .sh .ttl { flex: 1; min-width: 0; font: 15px/1.25 var(--serif); color: var(--muted); }
+  .sh .ttl b { font-weight: 600; color: var(--ink); margin-right: 4px; }
+  .chev { color: var(--faint); font-size: 10px; transition: transform .15s; }
+  .folded .chev, .closed .chev { transform: rotate(-90deg); }
+  .sec.folded { margin-bottom: 0; }
+  .sec.folded .sh { border-top: 1px solid var(--rule); }
+  .sec.folded .sh .ttl b { color: var(--ink2); }
+  .sec.full .fr { color: var(--done); }
+  @media (max-width: 519px) { .sh .fr { width: auto; } }
+  .aside { margin: 22px 0 8px; color: var(--faint); }
+  .note { padding: 8px 0 9px calc(var(--gut) + 12px); border-top: 1px solid var(--rule); font: italic 13.5px var(--serif); color: var(--muted); }
+  @media (max-width: 519px) { .note { padding-left: 0; } }
+  .toggle-done { margin-top: 10px; padding: 0; border: 0; background: none; cursor: pointer; font: 10.5px var(--mono); color: var(--faint); }
+  .toggle-done:hover { color: var(--ink); text-decoration: underline; }
+
+  /* Minor blocks that fold: threads outside the plan, later days, the live draft */
+  .fold { border-top: 1px solid var(--rule); }
+  .ph { display: flex; align-items: baseline; gap: 8px; padding: 9px 0; cursor: pointer; user-select: none; color: var(--muted); }
+  .ph .n { font: 10.5px var(--mono); color: var(--faint); }
+  .ph .chev { margin-left: auto; }
+  .fold.closed .pb { display: none; }
+  .fold .pb { padding-bottom: 8px; }
+  .dh { margin: 12px 0 4px; font: 600 14px var(--serif); display: flex; gap: 8px; align-items: baseline; }
+  .dh .n { font: 10.5px var(--mono); color: var(--faint); }
+  .dl { padding: 6px 0; border-top: 1px solid var(--rule); cursor: pointer; }
+  .dl:hover { background: var(--hover); }
+  .dl .key { font: 10.5px var(--mono); color: var(--muted); margin-right: 8px; }
+  .dl .x { color: var(--muted); }
+  .dl .full { display: none; color: var(--muted); font-size: 12.5px; margin-top: 3px; }
+  .dl.open .full { display: block; }
+  .hint { color: var(--faint); font-size: 12px; margin: 8px 0; }
+
+  /* A report: the text as a sheet, with who wrote it and when directly above */
+  .sheet { background: var(--raise); border: 1px solid var(--rule); box-shadow: 0 10px 28px -22px rgba(0, 0, 0, .5); margin-bottom: 6px; }
+  .rmeta { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; padding: 9px 16px; border-bottom: 1px solid var(--rule);
+           font: 10.5px var(--mono); color: var(--muted); }
+  .rmeta .stale { color: var(--warn); } .rmeta .ok { color: var(--done); }
+  .copy { margin-left: auto; border: 1px solid var(--ink); background: var(--ink); color: var(--bg); padding: 4px 12px; cursor: pointer;
+          font: 600 11px var(--sans); letter-spacing: .04em; }
+  .copy:hover { background: none; color: var(--ink); }
+  .rtext { padding: 14px 20px 22px; max-width: 72ch; font-size: 14.5px; line-height: 1.6; }
+  .rtext h3 { font: 600 17px/1.3 var(--serif); margin: 16px 0 6px; }
+  .rtext h3:first-child { margin-top: 4px; }
+  .rtext p { margin: 0 0 6px; }
+  .rtext .li { position: relative; padding-left: 16px; margin: 0 0 5px; }
+  .rtext .li::before { content: ""; position: absolute; left: 2px; top: .68em; width: 5px; height: 1.5px; background: var(--faint); }
+  .rtext .gap { height: 6px; }
+  .pending { font: italic 15px/1.5 var(--serif); color: var(--muted); padding: 16px 20px; margin: 0; }
+
+  /* Projects, errors, the toast */
+  .proj { display: flex; align-items: baseline; gap: 12px; padding: 14px 0; border-top: 1px solid var(--rule); text-decoration: none; }
+  .proj b { font: 600 22px var(--serif); }
+  .proj small { margin-left: auto; font: 10.5px var(--mono); color: var(--muted); }
+  .proj small::after { content: " ↗"; color: var(--faint); }
+  .proj:hover b { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+  .empty { color: var(--faint); font: italic 15px var(--serif); padding: 12px 0; margin: 0; }
+  .error { border-left: 3px solid var(--stuck); background: var(--raise); padding: 12px 14px; margin: 16px 0; }
+  .notice { font: italic 15px/1.5 var(--serif); color: var(--muted); margin: 4px 0 18px; }
+  .toast { position: fixed; z-index: 2; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg);
+           padding: 7px 14px; font-size: 12px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+
+  /* Motion: the sheet settles once when the page opens; a working thread breathes. Later renders stay still. */
+  @keyframes breathe { 50% { opacity: .35; } }
+  @keyframes settle { from { opacity: 0; transform: translateY(5px); } }
+  @keyframes draw { from { transform: scaleX(0); } }
+  .first .mast > *, .first .tabs, .first .it, .first .sh, .first .bh, .first .ph, .first .sheet {
+    animation: settle .5s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i, 0) * 24ms + 60ms); }
+  .first .seg { animation: draw .5s cubic-bezier(.2, .7, .2, 1) both; transform-origin: left; animation-delay: calc(var(--i, 0) * 45ms + 200ms); }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body class="first">
+<style id="theme"></style>
+<main id="app"></main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="tip" id="tip" aria-hidden="true"></div>
+<script>
+// The plan is the one list. A thread shows as the state of the plan item it is tied to: by the item key it wrote in its
+// row, else by a shared ticket or PR number. Threads that match no item are listed outside the plan so none is lost.
+// Every text comes from the dictionary the server sends (STRINGS), in the project's language.
+let STRINGS = {};
+let USER_NAME = "";
+// What the page must be able to say before the server has sent the dictionary.
+const FALLBACK = {"error.server": "Dayboard is offline.", "error.failed": "Something went wrong.",
+                  "error.no_project": "No such project.", "projects.title": "Projects"};
+function t(key, params) {
+  let text = typeof STRINGS[key] === "string" ? STRINGS[key] : (FALLBACK[key] || key);
+  for (const [name, value] of Object.entries(params || {})) text = text.split("{" + name + "}").join(String(value));
+  return text;
+}
+function stateLabel(group) { return t("state." + group); }
+// The theme's colours as styles. The last ones are kept in the browser so the page opens in them straight away.
+function themeCss(theme) {
+  const vars = m => `--bg:${m.bg};--ink:${m.ink};--accent:${m.accent};--atext:${m.accent_text};--blue:${m.working};` +
+    `--glow:${m.glow ? "0 0 8px color-mix(in srgb, var(--accent) 70%, transparent)" : "none"};`;
+  return `:root{${vars(theme.light)}}:root[data-mode="dark"]{${vars(theme.dark)}}`;
+}
+function applyTheme(theme) {
+  if (!theme || !theme.light || !theme.dark) return;
+  if (!FIXED_APPEARANCE && theme.appearance && theme.appearance !== APPEARANCE) {
+    APPEARANCE = theme.appearance;
+    setMode(APPEARANCE);
+    try { localStorage.setItem("t3-dayboard-appearance", APPEARANCE); } catch (e) { /* private window */ }
+  }
+  const css = themeCss(theme);
+  const el = document.getElementById("theme");
+  if (el.textContent === css) return;
+  el.textContent = css;
+  try { localStorage.setItem("t3-dayboard-colours", css); } catch (e) { /* private window */ }
+}
+try { document.getElementById("theme").textContent = localStorage.getItem("t3-dayboard-colours") || ""; } catch (e) { /* ignore */ }
+const t2 = (key, params) => t(key, params);
+// One page per project (/p/<slug>); it reads only that project's plan. "/" lists the projects.
+const PROJECT = (location.pathname.match(/^\/p\/([a-z0-9-]+)/) || [])[1] || null;
+let CHIP = {};
+let FOLDED_BY_DEFAULT = ["outside", "later", "draft:standup:saved", "draft:update:saved"];
+function applyProject(p) {
+  CHIP = Object.fromEntries(p.sections.map(sec => [sec.id, sec.chip]));
+  FOLDED_BY_DEFAULT = ["outside", "later", "draft:standup:saved", "draft:update:saved", ...p.folded.map(id => "sec:" + id)];
+  document.title = `${p.name} · T3 Dayboard`;
+  document.documentElement.lang = p.language;
+}
+// Bookkeeping, not news (quiet_event in plandb.py).
+function quiet(e) { return ["added", "carried"].includes(e.code); }
+// A note as written; an event the code recorded, in words.
+function eventText(e) {
+  if (!e.code) return md(e.text);
+  if (e.code === "edited") {
+    let changes = {};
+    try { changes = JSON.parse(e.text); } catch (err) { return esc(t("event.edited")); }
+    return esc(t("event.edited")) + ": " + Object.entries(changes)
+      .map(([k, v]) => `${esc(t("field." + k))}: ${v == null ? "-" : md(String(v))}`).join("; ");
+  }
+  return esc(t("event." + e.code)) + (e.text ? ": " + md(e.text) : "");
+}
+const ui = loadUi();
+// ?tab=standup opens a tab directly.
+try { const t = new URLSearchParams(location.search).get("tab"); if (["plan", "standup", "update"].includes(t)) ui.tab = t; } catch (e) { /* ignore */ }
+let last = "";
+let online = true;
+let lastState = null;
+let pageVersion = null;
+
+// Folded panels and the open tab are remembered per project.
+function uiKey() { return "t3-dayboard-ui:" + (PROJECT || "-"); }
+function loadUi() {
+  try {
+    return JSON.parse(localStorage.getItem(uiKey()) || "{}");
+  } catch (e) { return {}; }
+}
+function saveUi() {
+  try { localStorage.setItem(uiKey(), JSON.stringify(ui)); } catch (e) { /* private window */ }
+}
+function folded(key) {
+  if (ui.fold && key in ui.fold) return ui.fold[key];
+  return FOLDED_BY_DEFAULT.includes(key);
+}
+function setFolded(key, value) { ui.fold = ui.fold || {}; ui.fold[key] = value; saveUi(); }
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+}
+function md(s) {
+  return esc(s)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1");
+}
+function plain(s) { return String(s ?? "").replace(/\*\*|`/g, ""); }
+function hhmm(iso) { return iso ? iso.slice(11, 16) : "-"; }
+function when(iso, today) { return iso.slice(0, 10) === today ? iso.slice(11, 16) : `${iso.slice(8, 10)}.${iso.slice(5, 7)}`; }
+function weekday(d) { const names = STRINGS["weekdays"] || ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]; return names[d.getDay()]; }
+function weekdayLabel(day) {
+  const d = new Date(day + "T12:00:00");
+  return `${weekday(d)} ${day.slice(8, 10)}.${day.slice(5, 7)}`;
+}
+function snoozeLabel(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return iso;
+  const day = weekday(d);
+  return `${day} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function toast(text) {
+  const el = document.getElementById("toast");
+  el.textContent = text; el.classList.add("show");
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("show"), 2500);
+}
+async function openThread(link) {
+  try {
+    const res = await fetch("/api/open", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({link})});
+    const data = await res.json();
+    if (data.error) toast(t("error." + data.error));
+  } catch (e) { toast(t("error.server")); }
+}
+
+/* Matching plan items and threads */
+function refKeys(text) {
+  const keys = [];
+  for (const m of String(text || "").matchAll(/\b[Pp][Rr][- ]*#?(\d+)|\b([A-Z][A-Z0-9]*-\d+)\b|(?<![\w-])#(\d{3,6})\b/g)) {
+    keys.push(m[2] ? m[2] : `PR-${m[1] || m[3]}`);
+  }
+  return [...new Set(keys)];
+}
+function ticketOf(key) { const m = String(key || "").match(/^[A-Z][A-Z0-9]*-\d+/); return m ? m[0] : null; }
+function buildIndex(threads) {
+  const byItem = new Map(), byRef = new Map();
+  for (const t of threads) {
+    if (t.item_key) {
+      if (!byItem.has(t.item_key)) byItem.set(t.item_key, []);
+      byItem.get(t.item_key).push(t);
+      continue;  // a thread that named its item matches nothing else
+    }
+    for (const k of refKeys(`${t.title || ""} ${t.task || ""}`)) {
+      if (!byRef.has(k)) byRef.set(k, []);
+      byRef.get(k).push(t);
+    }
+  }
+  return {byItem, byRef};
+}
+function threadsFor(item, index) {
+  const found = (index.byItem.get(item.key) || []).map(t => ({t, k: ticketOf(item.key) || t2("thread")}));
+  const ticket = ticketOf(item.key);
+  if (ticket) for (const t of index.byRef.get(ticket) || []) if (!found.some(f => f.t === t)) found.push({t, k: ticket});
+  return found;
+}
+// A snoozed thread is set for a later time: its turn has not come, so it is never "now".
+function isSnoozed(t) { return !!t.snoozed_until && new Date(t.snoozed_until) > new Date(); }
+function rank(t) {
+  if (t.group === "waiting") return isSnoozed(t) ? 3 : 0;
+  return {working: 1, stuck: 2, done: 4}[t.group] ?? 5;
+}
+function primary(found) { return [...found].sort((a, b) => rank(a.t) - rank(b.t))[0]; }
+function needsYouNow(t) { return t.group === "waiting" && !isSnoozed(t); }
+
+/* Pieces */
+// Read-only: agents change the plan through plan.py; the page only shows it.
+let rowIndex = 0;  // staggers the rows when the page first opens
+function fmtKey(k) { return k ? k.replace(/^PR-/, "PR #") : ""; }
+function isOpen(key) { return !!(ui.open && ui.open[key]); }
+function rowAttrs(key) { return `data-open-key="${esc(key)}" tabindex="0" style="--i:${rowIndex++}"`; }
+// The gutter's mark and key. With a thread it is the link that opens the thread, and shows the thread's state.
+function threadHandle(th, k, done) {
+  const cls = done ? "isdone" : (th.group || "");
+  const named = !fmtKey(k) && th.title;
+  const inner = `<i class="mk" aria-hidden="true"></i><span class="short">${esc(fmtKey(k) || t2("thread"))}</span>` +
+    (named ? `<span class="long">${esc(th.title)}</span>` : "");
+  const state = done ? t2("item.done") : th.group ? t2("state." + th.group) : "";
+  const tip = [state, th.link ? t2("open_thread", {title: th.title || ""}) : th.title].filter(Boolean).join(" · ");
+  if (!th.link) return `<span class="hk ${esc(cls)}${named ? " named" : ""}" title="${esc(tip)}">${inner}</span>`;
+  return `<a href="#" class="hk open-thread ${esc(cls)}${named ? " named" : ""}" data-link="${esc(th.link)}" title="${esc(tip)}" aria-label="${esc((fmtKey(k) || t2("thread")) + ": " + tip)}">${inner}</a>`;
+}
+function handle(item, found) {
+  const done = item.status === "done";
+  if (found.length) return found.slice(0, 2).map(f => threadHandle(f.t, f.k, done)).join("");
+  const ticket = ticketOf(item.key);
+  if (!ticket && !done) return `<span class="hk bare"><i class="mk"></i></span>`;
+  return `<span class="hk${done ? " isdone" : ""}"><i class="mk"></i>${ticket ? `<span>${esc(fmtKey(ticket))}</span>` : ""}</span>`;
+}
+// The gutter already shows the item's ticket, so an exact repeat at the start of its text is dropped, but only
+// when a new phrase follows it: in "PR #12 from Joe" the key is part of the sentence and stays.
+function stripLead(text, ticket) {
+  if (!ticket) return text;
+  const forms = [ticket, fmtKey(ticket)].map(s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  const out = String(text).replace(new RegExp(`^(\\*\\*)?\\s*(?:${forms})(?![\\w-])[\\s:,.-]*(?=[\\p{Lu}\\d(*])`, "u"), "$1").replace(/^\*\*\*\*\s*/, "");
+  return plain(out).trim() ? out : text;
+}
+// What a thread waiting on the user asks of them, without their name if the row starts with it.
+function youWhat(th) {
+  let what = String(th.waiting_on || "").trim();
+  if (USER_NAME && what.toLowerCase().startsWith(USER_NAME.toLowerCase())) {
+    what = what.slice(USER_NAME.length).replace(/^\s*[:(]\s*/, "").replace(/\)\s*$/, "");
+  }
+  return what || (th.next && th.next !== "-" ? th.next : "");
+}
+function you(th) {
+  const what = youWhat(th);
+  const snoozed = isSnoozed(th);
+  const who = snoozed ? t("you_from", {when: snoozeLabel(th.snoozed_until)}) : t("you");
+  return what ? `<b>${esc(who)}:</b> ${md(what)}` : `<b>${esc(snoozed ? who : t("state.waiting"))}</b>`;
+}
+function threadLine(th) {
+  const sleep = th.snoozed_until ? " · " + t("snoozed_until", {when: snoozeLabel(th.snoozed_until)}) : "";
+  switch (th.group) {
+    case "waiting": return `<div class="st${isSnoozed(th) ? "" : " waiting"}">${you(th)}</div>`;
+    case "working": return `<div class="st working"><b>${esc(t("state.working"))}:</b> ${md(th.step || th.next || "")}</div>`;
+    case "stuck": return `<div class="st stuck"><b>${esc(t("state.stuck"))}</b>${th.waiting_on ? ` · ${esc(t("waiting_on"))} ${md(th.waiting_on)}` : ""}${esc(sleep)}</div>`;
+    case "done": return `<div class="st done"><b>${esc(t("thread_done"))}</b>${th.next && th.next !== "-" ? ` · ${esc(t("next"))}: ${md(th.next)}` : ""}</div>`;
+  }
+  return "";
+}
+// One line saying where the item's work stands: its most urgent thread, else what the item itself waits for.
+function stateLine(item, found) {
+  if (item.status === "done") return item.result ? `<div class="st"><span class="res">${esc(t("item.done"))}:</span> ${md(item.result)}</div>` : "";
+  if (item.status === "dropped") return `<div class="st none">${esc(t("item.dropped"))}</div>`;
+  if (found.length) return threadLine(primary(found).t);
+  if (item.who || item.waiting_for) {
+    return `<div class="st"><b>${esc(t("waiting_on"))} ${md(item.who || "?")}</b>${item.waiting_for ? `: ${md(item.waiting_for)}` : ""}</div>`;
+  }
+  return `<div class="st none">${esc(t("no_thread"))}</div>`;
+}
+function kidsHtml(item) {
+  const kids = item.children.filter(c => c.status !== "dropped").map(c => c.kind === "info"
+    ? `<li><i>·</i><span>${md(c.text)}</span></li>`
+    : `<li class="${c.status === "done" ? "done" : ""}"><i>${c.status === "done" ? "✓" : "○"}</i><span>${md(c.text)}${c.result ? ` <span class="res">→ ${md(c.result)}</span>` : ""}</span></li>`);
+  return kids.length ? `<ul class="kids">${kids.join("")}</ul>` : "";
+}
+function eventsHtml(item, today) {
+  const evs = item.events.filter(e => !quiet(e));
+  const extra = item.after ? [`<li><time>${esc(t("field.after"))}</time><span>${md(item.after)}</span></li>`] : [];
+  const rows = extra.concat(evs.map(e => `<li><time>${esc(when(e.at, today))}</time><span>${eventText(e)}</span></li>`));
+  return rows.length ? `<ul class="evs">${rows.join("")}</ul>` : "";
+}
+function itemText(item) { return md(stripLead(item.text, ticketOf(item.key))); }
+function itemRow(item, found, today) {
+  const key = "i:" + item.id;
+  const n = item.children.filter(c => c.status !== "dropped").length + item.events.filter(e => !quiet(e)).length + (item.after ? 1 : 0);
+  const closed = item.status !== "todo";
+  return `<div class="it${closed ? " done" : ""}${isOpen(key) ? " open" : ""}" ${rowAttrs(key)}>
+    <div class="hd">${handle(item, found)}</div>
+    <div class="body"><div class="tx">${itemText(item)}${n ? `<span class="more" title="${esc(t("details", {n}))}">${n}</span>` : ""}</div>
+    ${stateLine(item, found)}${kidsHtml(item)}${eventsHtml(item, today)}</div></div>`;
+}
+// In the queue the request leads and the item it belongs to follows.
+function askRow(key, handleHtml, ask, subject) {
+  return `<div class="it ask${isOpen(key) ? " open" : ""}" ${rowAttrs(key)}>
+    <div class="hd">${handleHtml}</div>
+    <div class="body"><div class="tx">${ask}</div>${subject ? `<div class="st">${subject}</div>` : ""}</div></div>`;
+}
+function readyRow(item) {
+  const key = "n:" + item.id;
+  return `<div class="it${isOpen(key) ? " open" : ""}" ${rowAttrs(key)}>
+    <div class="hd">${handle(item, [])}</div><div class="body"><div class="tx">${itemText(item)}</div></div></div>`;
+}
+function threadHandleFor(th) { return threadHandle(th, refKeys(th.title)[0] || "", false); }
+function threadOnlyRow(th) {
+  const key = "t:" + th.id;
+  return `<div class="it${isOpen(key) ? " open" : ""}" ${rowAttrs(key)}>
+    <div class="hd">${threadHandleFor(th)}</div>
+    <div class="body"><div class="tx">${esc(plain(th.task || th.title))}</div>${threadLine(th)}</div></div>`;
+}
+function fold(key, title, count, body) {
+  return `<div class="fold${folded(key) ? " closed" : ""}" data-fold="${esc(key)}">
+    <div class="ph" role="button" tabindex="0" style="--i:${rowIndex++}"><span class="lbl">${title}</span><span class="n">${count}</span><span class="chev">▾</span></div>
+    <div class="pb">${body}</div></div>`;
+}
+
+/* Views */
+function model(plan, threads) {
+  const index = buildIndex(threads);
+  const matched = new Set();
+  const sections = plan.sections.map(sec => ({sec, items: sec.items.map(item => {
+    const found = item.kind === "task" ? threadsFor(item, index) : [];
+    found.forEach(f => matched.add(f.t));
+    return {item, found};
+  })}));
+  return {sections, outside: threads.filter(t => !matched.has(t))};
+}
+// The gutter is as wide as the longest key on the page.
+function gutter(m) {
+  let longest = 5;
+  const see = label => { longest = Math.max(longest, String(label || "").length); };
+  for (const {items} of m.sections) for (const {item, found} of items) {
+    see(fmtKey(ticketOf(item.key)));
+    found.forEach(f => see(fmtKey(f.k)));
+  }
+  m.outside.forEach(th => see(fmtKey(refKeys(th.title)[0]) || t("thread")));
+  return Math.round(Math.min(longest, 14) * 6.4 + 26);
+}
+
+// The day strip: every item that counts, in the plan's order.
+function stripHtml(m) {
+  let i = 0;
+  const groups = m.sections.filter(({sec}) => sec.counted && sec.total).map(({sec, items}) => {
+    const segs = items.filter(({item}) => item.kind === "task" && item.status !== "dropped").map(({item, found}) => {
+      const th = found.length ? primary(found).t : null;
+      const state = item.status === "done" ? "done" : !th || th.group === "done" || (th.group === "waiting" && !needsYouNow(th)) ? "" : th.group;
+      const label = item.status === "done" ? t2("item.done") : !th ? t2("no_thread")
+        : th.group === "waiting" && !needsYouNow(th) ? t2("you_from", {when: snoozeLabel(th.snoozed_until)}) : t2("state." + th.group);
+      const ticket = fmtKey(ticketOf(item.key));
+      const raw = stripLead(item.text, ticketOf(item.key)), lead = raw.match(/^\*\*(.+?)\*\*/);
+      const text = plain(lead ? lead[1] : raw.split(/(?<=[.;])\s/)[0]).replace(/[ .:;]+$/, "").slice(0, 110);
+      // A mark with a thread opens that thread, like the handle in the plan.
+      const link = th && th.link ? ` data-link="${esc(th.link)}"` : "";
+      const sub = sec.title.split(":")[0] + " · " + label + (link ? " ↗" : "");
+      return `<i class="seg ${esc(state || "plain")}${link ? " open-thread" : ""}" style="--i:${i++}"${link} data-tip="${esc((ticket ? ticket + " · " : "") + text)}" data-sub="${esc(sub)}"></i>`;
+    }).join("");
+    // Under each group, the section it stands for; the name jumps to that section of the plan.
+    return `<div class="grp" style="flex:${sec.total}"><div class="segs">${segs}</div>
+      <a class="gl" href="#sec-${esc(sec.id)}" data-jump="sec:${esc(sec.id)}">${esc(CHIP[sec.id] || sec.title.split(":")[0])} <b>${sec.done}/${sec.total}</b></a></div>`;
+  }).join("");
+  if (!groups) return "";
+  const plan = lastState.plan;
+  const legend = [["done", "item.done"], ["waiting", "state.waiting"], ["working", "state.working"], ["stuck", "state.stuck"], ["", "legend.open"]]
+    .map(([cls, key]) => `<span><i class="seg ${cls}"></i>${esc(t(key))}</span>`).join("");
+  return `<div class="strip-wrap" tabindex="0" role="img" aria-label="${esc(t("frac.title", {done: plan.done, total: plan.total}))}">
+    <div class="strip">${groups}</div><div class="legend" aria-hidden="true">${legend}</div></div>`;
+}
+
+// What the user acts on now: every thread that waits on them, each with its own request, whatever section its item
+// is in; then today's main items no thread has started.
+function nowHtml(m) {
+  const asks = [], ready = [], seen = new Set();
+  const ask = (th, k, subject) => {
+    if (seen.has(th.id)) return;
+    seen.add(th.id);
+    asks.push(askRow("n:" + th.id, threadHandle(th, k, false), md(youWhat(th)) || esc(t("state.waiting")), subject));
+  };
+  for (const {sec, items} of m.sections) {
+    const startable = sec.counted && (lastState.project.startable || []).includes(sec.id);
+    for (const {item, found} of items) {
+      if (item.kind !== "task") continue;
+      found.filter(f => needsYouNow(f.t)).forEach(f => ask(f.t, f.k, itemText(item)));
+      if (startable && item.status === "todo" && !found.length) ready.push(readyRow(item));
+    }
+  }
+  for (const th of m.outside.filter(needsYouNow)) ask(th, refKeys(th.title)[0] || "", esc(plain(th.task || th.title)));
+  const head = `<div class="bh" style="--i:${rowIndex++}"><span class="lbl">${esc(t("panel.now"))}</span>${asks.length ? `<b>${asks.length}</b>` : ""}</div>`;
+  const queue = asks.length ? `<section class="now">${head}${asks.join("")}</section>`
+    : `<section class="now calm">${head}<p class="calm-line">${esc(t("panel.now_empty"))}</p></section>`;
+  const readyHtml = ready.length ? `<section class="now ready"><div class="bh sub" style="--i:${rowIndex++}">
+    <span class="lbl">${esc(t("panel.ready"))}</span><b>${ready.length}</b></div>${ready.join("")}</section>` : "";
+  return queue + readyHtml;
+}
+
+function planHtml(m, today) {
+  const showDone = !!ui.showDone;
+  let hidden = 0, asideShown = false;
+  const parts = m.sections.map(({sec, items}) => {
+    const key = "sec:" + sec.id;
+    const shown = items.filter(({item}) => {
+      const closed = item.status !== "todo";
+      if (closed) hidden++;
+      return showDone || !closed;
+    });
+    if (!items.length) return "";
+    // A finished section stays as a folded heading with its total; unfolding it shows what was done.
+    const allClosed = !shown.length;
+    const isFolded = allClosed && !showDone ? !(ui.fold && ui.fold[key] === false) : folded(key);
+    const rows = (allClosed ? items : shown).map(({item, found}) => item.kind === "info"
+      ? `<div class="note">${md(item.text)}</div>` : itemRow(item, found, today)).join("");
+    const [headWord, ...rest] = sec.title.split(":");
+    const aside = !sec.counted && !asideShown ? `<div class="aside lbl">${esc(t("outside_counter"))}</div>` : "";
+    if (aside) asideShown = true;
+    return `${aside}<div class="sec${isFolded ? " folded" : ""}${sec.total && sec.done === sec.total ? " full" : ""}" id="sec-${esc(sec.id)}" data-fold="${esc(key)}">
+      <div class="sh" role="button" tabindex="0" aria-expanded="${!isFolded}" style="--i:${rowIndex++}"><span class="fr">${sec.total ? `${sec.done}/${sec.total}` : ""}</span>
+      <span class="ttl"><b>${esc(headWord.trim())}</b>${esc(rest.join(":").trim())}</span><span class="chev">▾</span></div>
+      ${isFolded ? "" : rows}</div>`;
+  }).join("");
+  const toggleDone = hidden ? `<button class="toggle-done" id="toggle-done">${esc(t(showDone ? "hide_closed" : "show_closed", {n: hidden}))}</button>` : "";
+  return parts + toggleDone;
+}
+
+function outsideHtml(m) {
+  if (!m.outside.length) return "";
+  const rows = [...m.outside].sort((a, b) => rank(a) - rank(b)).map(threadOnlyRow);
+  return fold("outside", esc(t("panel.outside")), m.outside.length, rows.join(""));
+}
+
+function upcomingHtml(items) {
+  if (!items || !items.length) return "";
+  let day = "";
+  const rows = items.map(item => {
+    const first = item.day !== day;
+    day = item.day;
+    return `<div class="it" style="cursor:default"><div class="hd"><span class="hk">${first ? esc(weekdayLabel(item.day)) : ""}</span></div>
+      <div class="body"><div class="tx">${md(item.text)}</div></div></div>`;
+  });
+  return fold("later", esc(t("panel.later")), items.length, rows.join(""));
+}
+
+/* Stand-up and daily update */
+const REPORTS = ["standup", "update"];
+function tabsHtml(s) {
+  const kinds = s.project.reports.filter(kind => REPORTS.includes(kind));
+  if (!kinds.length) return "";
+  const tab = ui.tab || "plan";
+  const badge = kind => {
+    const saved = s.reports && s.reports[kind] && s.reports[kind].saved;
+    if (!saved) return `<small>${esc(t("tab.draft"))}</small>`;
+    const tip = t("report.written", {time: hhmm(saved.created_at)}) + (saved.changes_since ? " · " + t("report.changes_since", {n: saved.changes_since}) : "");
+    return `<small class="${saved.changes_since ? "stale" : "ok"}" title="${esc(tip)}">${esc(t(saved.changes_since ? "tab.stale" : "tab.saved"))}</small>`;
+  };
+  const one = (id, label) => `<button class="tab${tab === id ? " on" : ""}" data-tab="${id}" aria-pressed="${tab === id}">${label}</button>`;
+  return `<nav class="tabs" style="--i:4">${one("plan", esc(t("panel.plan")))}${kinds.map(kind => one(kind, esc(t("report." + kind)) + badge(kind))).join("")}</nav>`;
+}
+// A saved report is plain text with markdown headings and bullets.
+function mdBlock(text) {
+  return String(text || "").split("\n").map(line => {
+    const h = line.match(/^#{1,4}\s+(.*)$/);
+    if (h) return `<h3>${md(h[1])}</h3>`;
+    const b = line.match(/^\s*[-*]\s+(.*)$/);
+    if (b) return `<div class="li">${md(b[1])}</div>`;
+    return line.trim() ? `<p>${md(line)}</p>` : `<div class="gap"></div>`;
+  }).join("");
+}
+function draftHtml(d, kind) {
+  const body = d.sections.map(sec => `<div class="dh">${esc(sec.title)}<span class="n">${sec.lines.length || ""}</span></div>` +
+    (sec.lines.length ? sec.lines.map((l, i) => {
+      const key = `d:${kind}:${sec.title}:${l.id ?? i}`;
+      const more = (l.full && l.full !== l.text) || (l.extra_full && l.extra_full !== l.extra);
+      return `<div class="dl${isOpen(key) ? " open" : ""}" ${more ? `data-open-key="${esc(key)}" tabindex="0"` : ""}>
+        ${l.key ? `<span class="key">${esc(fmtKey(l.key))}</span>` : ""}${md(l.text)}${l.extra ? ` <span class="x">→ ${md(l.extra)}</span>` : ""}
+        ${more ? `<div class="full">${md(l.full)}${l.extra_full ? `<br>→ ${md(l.extra_full)}` : ""}</div>` : ""}</div>`;
+    }).join("") : `<div class="hint">${esc(t("draft.none"))}</div>`)).join("");
+  return fold("draft:" + kind, esc(t("draft.title")), "", `<p class="hint">${esc(t("draft.hint"))}</p>${body}`);
+}
+function reportHtml(s, kind) {
+  const r = s.reports && s.reports[kind];
+  if (!r) return `<div class="error">${esc(t("no_data"))}</div>`;
+  let html = "";
+  if (r.saved) {
+    const stale = r.saved.changes_since
+      ? `<span class="stale">${esc(t("report.changes_since", {n: r.saved.changes_since}))}</span>` : `<span class="ok">${esc(t("report.current"))}</span>`;
+    html += `<article class="sheet"><div class="rmeta"><span>${esc(t("report.written", {time: hhmm(r.saved.created_at)}))}${r.saved.by ? ` · ${esc(r.saved.by)}` : ""}</span>
+      ${stale}<button class="copy" data-copy="${kind}">${esc(t("copy"))}</button></div><div class="rtext">${mdBlock(r.saved.text)}</div></article>
+      <p class="hint">${esc(t("report.new_version"))}</p>`;
+  } else {
+    html += `<article class="sheet"><p class="pending">${esc(t("report." + kind + "_pending"))}</p></article>`;
+  }
+  // The draft is folded once a written text exists, open while it is all there is.
+  return html + draftHtml(r.draft, kind + (r.saved ? ":saved" : ""));
+}
+async function copyReport(kind, button) {
+  const text = lastState.reports[kind].saved.text;
+  let copied = true;
+  try { await navigator.clipboard.writeText(text); }
+  catch (e) {
+    const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select();
+    try { copied = document.execCommand("copy"); } catch (e2) { copied = false; } finally { ta.remove(); }
+  }
+  button.textContent = t(copied ? "copied" : "copy_failed"); setTimeout(() => { button.textContent = t("copy"); }, 1800);
+}
+
+// The date as the page's headline, in the project's language.
+function headline(day, lang) {
+  let text;
+  try { text = new Intl.DateTimeFormat(lang, {weekday: "long", day: "numeric", month: "long"}).format(new Date(day + "T12:00:00")); }
+  catch (e) { text = weekdayLabel(day); }
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+function mastHtml(s, m) {
+  const plan = s.plan;
+  const deck = plan && plan.focus ? `<p class="deck${ui.focusOpen ? " open" : ""}" id="focus" role="button" tabindex="0" aria-expanded="${!!ui.focusOpen}">${md(plan.focus)}</p>` : "";
+  return `<header class="mast">
+    <div class="mt" style="--i:0"><span class="pn"><a href="/">${esc(s.project.name)}</a></span><span class="live" id="meta"></span></div>
+    <div class="mm" style="--i:1"><div><h1>${esc(headline(s.date, s.project.language))}</h1>${deck}</div>
+      ${plan ? `<div class="frac" title="${esc(t("frac.title", {done: plan.done, total: plan.total}))}"><div aria-hidden="true"><b>${plan.done}</b><span>/</span><i>${plan.total}</i></div>
+        <small>${esc(t("frac.label"))}</small></div>` : ""}</div>
+    ${m ? stripHtml(m) : ""}</header>`;
+}
+
+// Which control has the keyboard's focus, so a refresh of the data can give it back.
+function focusSelector(app) {
+  const el = document.activeElement;
+  if (!el || !app.contains(el)) return null;
+  if (el.dataset.openKey) return `[data-open-key="${CSS.escape(el.dataset.openKey)}"]`;
+  if (el.dataset.tab) return `[data-tab="${CSS.escape(el.dataset.tab)}"]`;
+  if (el.dataset.link) return `a.open-thread[data-link="${CSS.escape(el.dataset.link)}"]`;
+  if (el.id) return "#" + CSS.escape(el.id);
+  const fold = el.closest("[data-fold]");
+  return fold && el.getAttribute("role") === "button" ? `[data-fold="${CSS.escape(fold.dataset.fold)}"] > [role="button"]` : null;
+}
+function render(s, force) {
+  // A snooze ends without any change in the data, so which threads sleep is part of what is compared.
+  const snapshot = JSON.stringify(s, (k, v) => k === "server_time" ? undefined : v) + (s.threads || []).map(th => +isSnoozed(th)).join("");
+  if (!force && snapshot === last) return renderMeta(s);
+  last = snapshot;
+  rowIndex = 6;
+  const app = document.getElementById("app");
+  const plan = s.plan;
+  if (ui.tab && ui.tab !== "plan" && !s.project.reports.includes(ui.tab)) ui.tab = "plan";
+  // Threads are shown with or without a plan for today.
+  const m = model(plan || {sections: []}, s.threads || []);
+  app.style.setProperty("--gut", gutter(m) + "px");
+  let html;
+  if (s.project.status !== "active") html = mastHtml(s, null) + `<div class="error">${esc(s.plan_error)}</div>`;
+  else {
+    html = mastHtml(s, plan ? m : null) + tabsHtml(s);
+    if ((ui.tab || "plan") !== "plan") html += reportHtml(s, ui.tab);
+    else {
+      html += (plan ? "" : `<div class="${s.no_plan ? "notice" : "error"}">${esc(s.plan_error)}</div>`) + `<div class="cols"><div class="side">${nowHtml(m)}</div>
+        <div class="main">${plan ? planHtml(m, s.date) : ""}</div>
+        <div class="side2">${outsideHtml(m)}${upcomingHtml(s.upcoming)}</div></div>`;
+    }
+  }
+  const focused = focusSelector(app);
+  app.innerHTML = html;
+  bind(app);
+  renderMeta(s);
+  settle();
+  const again = focused && app.querySelector(focused);
+  if (again) again.focus({preventScroll: true});
+}
+// The entrance plays once; the renders that follow every change of the data must not replay it.
+function settle() {
+  if (settle.done) return;
+  settle.done = true;
+  setTimeout(() => document.body.classList.remove("first"), 1600);
+}
+
+function toggleRow(el) {
+  ui.open = ui.open || {};
+  ui.open[el.dataset.openKey] = !el.classList.contains("open");
+  el.classList.toggle("open"); saveUi();
+}
+function bind(app) {
+  app.querySelectorAll(".open-thread").forEach(a => a.addEventListener("click", ev => {
+    ev.preventDefault(); ev.stopPropagation(); openThread(a.dataset.link);
+  }));
+  app.querySelectorAll("[data-open-key]").forEach(el => {
+    el.addEventListener("click", ev => { if (!ev.target.closest("a, button")) toggleRow(el); });
+    el.addEventListener("keydown", ev => {
+      if (ev.target === el && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); toggleRow(el); }
+    });
+  });
+  app.querySelectorAll(".fold > .ph").forEach(h => h.addEventListener("click", () => {
+    const p = h.parentElement; p.classList.toggle("closed"); setFolded(p.dataset.fold, p.classList.contains("closed"));
+  }));
+  app.querySelectorAll(".sec > .sh").forEach(h => h.addEventListener("click", () => {
+    const sec = h.parentElement; setFolded(sec.dataset.fold, !sec.classList.contains("folded")); render(lastState, true);
+  }));
+  app.querySelectorAll("[data-jump]").forEach(a => a.addEventListener("click", ev => {
+    ev.preventDefault();
+    const sec = app.querySelector(`[data-fold="${CSS.escape(a.dataset.jump)}"]`);
+    if (sec) sec.scrollIntoView({behavior: "smooth", block: "start"});
+  }));
+  app.querySelectorAll("[data-tab]").forEach(b => b.addEventListener("click", () => {
+    ui.tab = b.dataset.tab; saveUi(); render(lastState, true);
+  }));
+  app.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", ev => {
+    ev.stopPropagation(); copyReport(b.dataset.copy, b);
+  }));
+  // Folding headings work from the keyboard like the buttons they are.
+  app.querySelectorAll('[role="button"]').forEach(h => h.addEventListener("keydown", ev => {
+    if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); h.click(); }
+  }));
+  const td = document.getElementById("toggle-done");
+  if (td) td.addEventListener("click", () => { ui.showDone = !ui.showDone; saveUi(); render(lastState, true); });
+  const focus = document.getElementById("focus");
+  if (focus) focus.addEventListener("click", () => {
+    ui.focusOpen = !ui.focusOpen; saveUi(); focus.classList.toggle("open"); focus.setAttribute("aria-expanded", String(ui.focusOpen));
+  });
+}
+
+function renderMeta(s) {
+  const el = document.getElementById("meta");
+  if (!el) return;
+  el.className = "live" + (online ? "" : " off");
+  const changed = s.updated_at ? esc(t("meta.changed", {time: hhmm(s.updated_at)})) : "";
+  el.innerHTML = `<i></i>${[online ? "" : esc(t("meta.offline")), changed].filter(Boolean).join(" · ")}`;
+}
+
+function projectsHtml(s) {
+  const rows = s.projects.map((p, i) => `<a class="proj it" style="--i:${i + 2};display:flex;cursor:pointer" href="${esc(p.url)}"><b>${esc(p.name)}</b>
+    <small>${esc(t(p.daily ? "projects.daily" : "projects.occasional"))}</small></a>`).join("");
+  const none = s.without_plan.length ? `<p class="hint">${esc(t("projects.without_plan", {list: s.without_plan.join(", ")}))}</p>` : "";
+  return `<header class="mast"><div class="mt" style="--i:0"><span class="pn">T3 Dayboard</span></div>
+    <div class="mm" style="--i:1"><h1>${esc(t("projects.title"))}</h1></div></header>
+    ${rows || `<p class="empty">${esc(t("projects.none"))}</p>`}${none}`;
+}
+
+async function poll() {
+  if (document.hidden) return;
+  try {
+    if (!PROJECT) {
+      const list = await (await fetch("/api/projects", {cache: "no-store"})).json();
+      STRINGS = list.strings || {};
+      applyTheme(list.theme);
+      document.title = "T3 Dayboard";
+      document.documentElement.lang = list.language || "en";
+      if (pageVersion && list.page_version !== pageVersion) return location.reload();
+      pageVersion = pageVersion || list.page_version;
+      const html = projectsHtml(list);
+      if (html !== last) { last = html; document.getElementById("app").innerHTML = html; settle(); }
+      return;
+    }
+    const res = await fetch(`/api/p/${PROJECT}/state`, {cache: "no-store"});
+    const body = await res.json();
+    if (!res.ok) {
+      document.getElementById("app").innerHTML = `<div class="error">${esc(t("error." + (body.error || "failed")))} <a href="/">${esc(t("projects.title"))}</a></div>`;
+      return;
+    }
+    lastState = body;
+    STRINGS = body.strings || {};
+    USER_NAME = body.user_name || "";
+    applyTheme(body.theme);
+    applyProject(lastState.project);
+    online = true;
+    if (pageVersion && lastState.page_version && lastState.page_version !== pageVersion) return location.reload();
+    pageVersion = pageVersion || lastState.page_version;
+    render(lastState);
+  } catch (e) {
+    online = false;
+    if (lastState) renderMeta(lastState);
+    else if (!last) document.getElementById("app").innerHTML = `<div class="error">${esc(t("error.server"))}</div>`;
+  }
+}
+// One note for whatever carries data-tip. It is bound once to the page, since every render replaces the marks.
+(function () {
+  const tip = document.getElementById("tip");
+  const hide = () => tip.classList.remove("show");
+  document.addEventListener("mouseover", ev => {
+    const el = ev.target.closest && ev.target.closest("[data-tip]");
+    if (!el) return hide();
+    tip.innerHTML = esc(el.dataset.tip) + (el.dataset.sub ? `<small>${esc(el.dataset.sub)}</small>` : "");
+    tip.classList.add("show");
+    const box = el.getBoundingClientRect(), own = tip.getBoundingClientRect();
+    const left = Math.max(8, Math.min(box.left + box.width / 2 - own.width / 2, window.innerWidth - own.width - 8));
+    tip.style.left = left + "px";
+    tip.style.top = (box.bottom + 9) + "px";
+  });
+  document.addEventListener("scroll", hide, true);
+  document.addEventListener("mouseleave", hide);
+})();
+poll();
+setInterval(poll, 3000);
+document.addEventListener("visibilitychange", poll);
+</script>
+</body>
+</html>
