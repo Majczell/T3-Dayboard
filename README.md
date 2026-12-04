@@ -11,6 +11,7 @@ A day plan and a live dashboard for T3 Code, kept current by the agent sessions 
 - **The dashboard.** A local page (`http://127.0.0.1:4777/p/<project>`) that shows what needs you now, the plan with each item's thread and its state, and optionally a stand-up and an end-of-day update. It updates itself every few seconds and changes nothing on its own.
 - **Your T3 Code theme.** The dashboard takes the colours of the theme you use in T3 Code, light and dark, or one you pick.
 - **Your language.** English by default; at install you pick another and the agents write everything in it.
+- **Beside your task board, not instead of it.** Tickets stay in Jira, Linear, GitHub Issues, Trello or whatever board you use. The plan is the short list for today taken from them: an item carries its ticket or PR id, and each project records its tracker so the agents know where to look. T3 Dayboard connects to no tracker itself; your agents read it with the access they already have.
 
 ## Install
 
@@ -29,6 +30,13 @@ The dashboard takes the theme and the light or dark appearance of T3 Code (here 
 The stand-up the day thread wrote from the plan:
 
 ![The stand-up tab](docs/dayboard-standup.png)
+
+## Status
+
+A personal tool, shared as is. It works for me every day, but:
+
+- **It reads T3 Code's own files.** The list of projects comes from T3 Code's database and the theme from its settings storage. Neither is a public interface, so an update of T3 Code, still in beta, can break the dashboard until T3 Dayboard is updated. It only reads them and never writes there.
+- **macOS only.** The dashboard runs as a launchd agent and opens threads through T3 Code's macOS link handler.
 
 ## How it fits together
 
