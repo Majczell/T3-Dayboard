@@ -2,7 +2,7 @@
   "weekdays": ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
   "state.waiting": "waiting on you",
   "state.working": "working",
-  "state.stuck": "blocked",
+  "state.stuck": "on hold",
   "state.done": "thread finished",
   "thread": "thread",
   "open_thread": "Open thread: {title}",

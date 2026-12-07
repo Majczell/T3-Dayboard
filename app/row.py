@@ -2,7 +2,7 @@
 
 Usage: python3 row.py --link <t3-thread://v2/env/thread> --group working [--title ...] [--task ...] [--step ...]
                       [--next ...] [--waiting-on ...] [--item <plan key>] [--snoozed-until <ISO time or "">]
-Groups: waiting (on the user), working, done, stuck (waiting on someone else, or failing). Fields left out keep
+Groups: waiting (on the user), working, done, stuck (waiting on anyone or anything but the user: a person, CI, a run, a set time). Fields left out keep
 their last value; an empty string clears one. --item ties the thread to a plan item by its key.
 The row goes to the plan of the project this session runs in; in a folder without a plan nothing is written.
 """

@@ -2,7 +2,7 @@
   "weekdays": ["nd", "pn", "wt", "śr", "czw", "pt", "sob"],
   "state.waiting": "czeka na Ciebie",
   "state.working": "pracuje",
-  "state.stuck": "zablokowany",
+  "state.stuck": "w oczekiwaniu",
   "state.done": "wątek zakończony",
   "thread": "wątek",
   "open_thread": "Otwórz wątek: {title}",

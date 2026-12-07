@@ -43,7 +43,7 @@ A personal tool, shared as is. It works for me every day, but:
 | Part | What it is |
 |---|---|
 | `app/plan.py` | The plan, for agents: items, notes, carry-over, reports. One SQLite file per project. |
-| `app/row.py` | A thread's row on the dashboard: working, waiting on you, stuck, done. |
+| `app/row.py` | A thread's row on the dashboard: working, waiting on you, on hold (on someone or something else), done. |
 | `app/server.py`, `app/index.html` | The dashboard, served on `127.0.0.1` by a launchd agent. |
 | `app/themes.py` | The colour themes: T3 Code's built-in palettes, custom T3 themes, and the dashboard's own. |
 | `app/i18n/` | The dashboard's texts per language (`en`, `pl`); the agent translates others at install. |
